@@ -12,7 +12,10 @@ tools.
 ## What is added
 
 `curl`, `ripgrep`, `jq`, `gh`, Python venv/pip/dev, build tools, `pkg-config`,
-`procps`, `unzip`, `zip`.
+`procps`, `unzip`, `zip`, and the OpenCode CLI at `/usr/local/bin/opencode`.
+
+The CLI version is taken from the OpenCode server bundled in the base image.
+If the version cannot be detected, `OPENCODE_CLI_FALLBACK_VERSION` is used.
 
 Go is optional and commented out in the Dockerfile. Add packages there and let
 the workflow build a new image.
