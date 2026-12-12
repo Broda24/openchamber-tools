@@ -1,0 +1,39 @@
+services:
+  openchamber:
+    image: ghcr.io/broda24/openchamber-tools:latest
+    container_name: openchamber
+    restart: unless-stopped
+    ports:
+      # Replace 127.0.0.1 with the host's LAN IP in production.
+      # Keep it bound to one address instead of 0.0.0.0.
+      - "127.0.0.1:3000:3000"
+    environment:
+      TZ: ${TZ:-UTC}
+      OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD:?Set in Arcane}
+    volumes:
+      - ./data/config:/home/openchamber/.config
+      - ./data/local:/home/openchamber/.local
+      - ./data/npm-global:/home/openchamber/.npm-global
+      - ./data/ssh:/home/openchamber/.ssh
+      - ./workspaces:/home/openchamber/workspaces
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    memswap_limit: 5g
+    pids_limit: 2048
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    networks:
+      default:
+
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.name: br-openchamber

@@ -1,0 +1,119 @@
+name: Build OpenChamber tools image
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - Dockerfile
+      - .github/workflows/build.yml
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: openchamber-tools-build
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/broda24/openchamber-tools
+  BASE_IMAGE: ghcr.io/openchamber/openchamber:latest
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check whether a build is needed
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          base_digest="$(docker buildx imagetools inspect "$BASE_IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          if [ -z "$base_digest" ]; then
+            echo "Could not resolve base digest" >&2
+            exit 1
+          fi
+
+          old_digest=""
+          if [ -f .openchamber-base-digest ]; then
+            old_digest="$(cat .openchamber-base-digest)"
+          fi
+
+          age_days=999
+          if [ -f .openchamber-last-build ]; then
+            last_build="$(cat .openchamber-last-build)"
+            last_epoch="$(date -u -d "$last_build" +%s)"
+            now_epoch="$(date -u +%s)"
+            age_days=$(( (now_epoch - last_epoch) / 86400 ))
+          fi
+
+          should_build=false
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            should_build=true
+          elif [ "$base_digest" != "$old_digest" ] || [ "$age_days" -ge 7 ]; then
+            should_build=true
+          fi
+
+          echo "base_digest=$base_digest" >> "$GITHUB_OUTPUT"
+          echo "old_digest=$old_digest" >> "$GITHUB_OUTPUT"
+          echo "age_days=$age_days" >> "$GITHUB_OUTPUT"
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+          echo "base_digest=$base_digest"
+          echo "old_digest=$old_digest"
+          echo "age_days=$age_days"
+          echo "should_build=$should_build"
+
+      - name: Log in to GHCR
+        if: steps.check.outputs.should_build == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        if: steps.check.outputs.should_build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+
+      - name: Record build state
+        if: steps.check.outputs.should_build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          date -u +%Y-%m-%dT%H:%M:%SZ > .openchamber-last-build
+          printf '%s\n' "${{ steps.check.outputs.base_digest }}" > .openchamber-base-digest
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .openchamber-last-build .openchamber-base-digest
+
+          if git diff --cached --quiet; then
+            echo "No state change to commit"
+            exit 0
+          fi
+
+          git commit -m "chore: record OpenChamber base digest and build time"
+          git push
